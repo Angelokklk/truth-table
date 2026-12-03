@@ -1,0 +1,164 @@
+<!doctype html>
+<html lang="uk">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Таблиця істинності</title>
+<style>
+:root{--bg:#f5f6f8;--card:#fff;--text:#1c2030;--line:#d5d9e2;--accent:#3454d1;--res:#e6ebff}
+@media (prefers-color-scheme:dark){:root{--bg:#14161d;--card:#1d202a;--text:#e8eaf2;--line:#363b4a;--accent:#7e96ff;--res:#2a3358}}
+*{box-sizing:border-box}
+body{margin:0;padding:24px 16px;font:16px/1.5 system-ui,sans-serif;background:var(--bg);color:var(--text)}
+main{max-width:860px;margin:auto}
+section{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:16px;margin-bottom:16px}
+input{width:100%;padding:10px;margin:4px 0 10px;font:18px monospace;background:var(--bg);color:var(--text);border:1px solid var(--line);border-radius:6px}
+button{padding:8px 14px;margin:0 4px 6px 0;font-size:16px;cursor:pointer;background:var(--card);color:var(--text);border:1px solid var(--line);border-radius:6px}
+button.main{background:var(--accent);border-color:var(--accent);color:var(--bg)}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;font-family:monospace}
+th,td{border:1px solid var(--line);padding:4px 10px;text-align:center;white-space:nowrap}
+td.res{background:var(--res);font-weight:bold}
+p{overflow-wrap:anywhere}
+</style>
+</head>
+<body>
+<main>
+<h1>Таблиця істинності</h1>
+<section>
+<label for="f1">Формула</label>
+<input id="f1" value="(a → b) ∧ (b → c) → (a → c)" autocomplete="off" spellcheck="false">
+<label for="f2">Друга формула (лише для порівняння)</label>
+<input id="f2" autocomplete="off" spellcheck="false">
+<div id="keys"></div>
+<button class="main" id="go">Розв'язати</button>
+<p><small>Можна писати й з клавіатури: ! (не), &amp; (і), + (або), -&gt;, &lt;-&gt;, ^ (XOR), | (штрих Шеффера).</small></p>
+</section>
+<section id="out" aria-live="polite" hidden></section>
+</main>
+<script>
+const ALIASES={"!":"¬","~":"¬","not":"¬","&":"∧","*":"∧","/\\":"∧","and":"∧","+":"∨","\\/":"∨","or":"∨","->":"→","=>":"→","<->":"↔","<=>":"↔","=":"↔","≡":"↔","^":"⊕","xor":"⊕","|":"↑"};
+const LEVELS=[["↔"],["→"],["∨","⊕","↓"],["∧","↑"]];
+const OPS={"∧":(a,b)=>a&b,"∨":(a,b)=>a|b,"→":(a,b)=>(1-a)|b,"↔":(a,b)=>+(a===b),"⊕":(a,b)=>a^b,"↑":(a,b)=>1-(a&b),"↓":(a,b)=>1-(a|b)};
+
+function tokenize(text){
+  const re=/\s*(<->|<=>|->|=>|\/\\|\\\/|[A-Za-z][A-Za-z0-9_]*|[01]|[¬!~∧&*∨+→↔=≡⊕^↑|↓()])/y;
+  const s=text.trim(), out=[];
+  while(re.lastIndex<s.length){
+    const pos=re.lastIndex, m=re.exec(s);
+    if(!m) throw new Error("невідомий символ: "+s.slice(pos).trim()[0]);
+    const k=m[1].toLowerCase();
+    out.push(Object.hasOwn(ALIASES,k)?ALIASES[k]:m[1]);
+  }
+  return out;
+}
+function parse(text){
+  const t=tokenize(text), names=new Set(); let pos=0;
+  if(t.length>200) throw new Error("формула задовга");
+  function binary(level){
+    if(level===LEVELS.length) return unary();
+    let node=binary(level+1);
+    while(LEVELS[level].includes(t[pos])){
+      const op=t[pos++];
+      if(op==="→") return [op,node,binary(level)];
+      node=[op,node,binary(level+1)];
+    }
+    return node;
+  }
+  function unary(){
+    const x=t[pos++];
+    if(x==="¬") return ["¬",unary()];
+    if(x==="("){
+      const node=binary(0);
+      if(t[pos++]!==")") throw new Error("бракує дужки )");
+      return node;
+    }
+    if(x==="0"||x==="1") return Number(x);
+    if(x&&/^[A-Za-z]/.test(x)){names.add(x);return x;}
+    throw new Error("очікувалась змінна, 0, 1 або (");
+  }
+  const tree=binary(0);
+  if(pos<t.length) throw new Error("зайвий символ: "+t[pos]);
+  return {tree,names:[...names].sort()};
+}
+function evaluate(n,v){
+  if(typeof n==="number") return n;
+  if(typeof n==="string") return v[n];
+  return n[0]==="¬"?1-evaluate(n[1],v):OPS[n[0]](evaluate(n[1],v),evaluate(n[2],v));
+}
+function show(n){
+  if(!Array.isArray(n)) return String(n);
+  return n[0]==="¬"?"¬"+show(n[1]):"("+show(n[1])+" "+n[0]+" "+show(n[2])+")";
+}
+function steps(n,found){
+  if(Array.isArray(n)){
+    n.slice(1).forEach(c=>steps(c,found));
+    found.set(show(n),n);
+  }
+  return found;
+}
+function rows(names){
+  if(names.length>10) throw new Error("забагато змінних (максимум 10)");
+  const k=names.length;
+  return Array.from({length:2**k},(_,i)=>Object.fromEntries(names.map((n,j)=>[n,(i>>(k-1-j))&1])));
+}
+function zhegalkin(names,results){
+  let row=results.slice(); const terms=[];
+  for(let i=0;i<results.length;i++){
+    if(row[0]) terms.push(names.filter((_,j)=>(i>>(names.length-1-j))&1).join("")||"1");
+    row=row.slice(1).map((b,j)=>b^row[j]);
+  }
+  return terms.join(" ⊕ ")||"0";
+}
+function solve(text){
+  const {tree,names}=parse(text);
+  const all=rows(names);
+  const cols=[...names.map(n=>[n,n]),...steps(tree,new Map())];
+  if(typeof tree==="number") cols.push([String(tree),tree]);
+  const final=show(tree);
+  const results=all.map(v=>evaluate(tree,v));
+  const lit=(v,neg)=>names.map(n=>v[n]===neg?"¬"+n:n);
+  const dnf=all.filter((_,i)=>results[i]).map(v=>"("+lit(v,0).join(" ∧ ")+")").join(" ∨ ");
+  const cnf=all.filter((_,i)=>!results[i]).map(v=>"("+lit(v,1).join(" ∨ ")+")").join(" ∧ ");
+  const kind=results.every(x=>x)?"тавтологія (тотожно істинна)":results.some(x=>x)?"виконувана, але не тавтологія":"суперечність (тотожно хибна)";
+  const info=[["Тип формули",kind],["Вектор значень",results.join("")]];
+  if(names.length) info.push(["ДДНФ",dnf||"не існує (формула завжди хибна)"],["ДКНФ",cnf||"не існує (формула завжди істинна)"]);
+  info.push(["Поліном Жегалкіна",zhegalkin(names,results)]);
+  return {head:cols.map(c=>c[0]),body:all.map(v=>cols.map(c=>evaluate(c[1],v))),final,info};
+}
+function compare(a,b){
+  const x=parse(a), y=parse(b);
+  const names=[...new Set([...x.names,...y.names])].sort();
+  const bad=rows(names).find(v=>evaluate(x.tree,v)!==evaluate(y.tree,v));
+  return bad?"Формули НЕ рівносильні. Контрприклад: "+names.map(n=>n+"="+bad[n]).join(", "):"Формули рівносильні.";
+}
+
+if(typeof document!=="undefined"){
+  const $=id=>document.getElementById(id);
+  let active=$("f1");
+  for(const id of ["f1","f2"]) $(id).addEventListener("focus",e=>active=e.target);
+  for(const s of ["¬","∧","∨","→","↔","⊕","↑","↓","(",")"]){
+    const b=document.createElement("button");
+    b.type="button"; b.textContent=s;
+    b.onclick=()=>{active.setRangeText(s,active.selectionStart,active.selectionEnd,"end");active.focus();};
+    $("keys").append(b);
+  }
+  const add=(parent,tag,text)=>{const e=document.createElement(tag);if(text!==undefined)e.textContent=text;parent.append(e);return e;};
+  function run(){
+    const out=$("out"); out.replaceChildren(); out.hidden=false;
+    try{
+      const a=$("f1").value, b=$("f2").value;
+      if(b.trim()){add(out,"p",compare(a,b));return;}
+      const r=solve(a);
+      for(const [k,v] of r.info){const p=add(out,"p");add(p,"b",k+": ");p.append(v);}
+      const table=add(add(out,"div"),"table"); table.parentElement.className="scroll";
+      const hr=add(table,"tr"); r.head.forEach(h=>add(hr,"th",h));
+      r.body.forEach(row=>{const tr=add(table,"tr");row.forEach((c,i)=>{const td=add(tr,"td",c);if(r.head[i]===r.final)td.className="res";});});
+    }catch(e){add(out,"p","Помилка: "+e.message);}
+  }
+  $("go").onclick=run;
+  for(const id of ["f1","f2"]) $(id).addEventListener("keydown",e=>{if(e.key==="Enter")run();});
+  run();
+}
+</script>
+</body>
+</html>
